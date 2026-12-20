@@ -43,11 +43,16 @@ function step(p,input,env,dt){
  const reverse=p.reverse&&brake&&!gas&&!hb, service=(brake&&!reverse)||(gas&&p.u<-.4);
  const throttle=(gas||p.boostActive)&&!service&&!hb;
  const steer=(input.left?1:0)-(input.right?1:0);
- p.steering+=(steer-p.steering)*exp(dt,steer===0?15:13);
- // 30 deg at parking speed, progressively reduced on fast sections.
- const speedAngle=.53/(1+(speed/26)**1.48);
+ // Stage 1: speed-sensitive digital steering, separate return and reversal rates.
+ const groundSpeed=Math.hypot(p.u,p.w);
+ const blend=clamp(groundSpeed/45,0,1);
+ const reversing=steer!==0&&steer*p.steering<0;
+ const rate=steer===0?18:reversing?22:mix(14,17,blend);
+ p.steering+=(steer-p.steering)*exp(dt,rate);
+ const speedAngle=.53/(1+(groundSpeed/30)**1.48);
  const steeringGrip=(env.rough?.91:1.12)*(1-.28*p.surface);
- const gripAngle=Math.atan(steeringGrip*g*wheelbase/(speed*speed+14))*(hb?2.20:1.48);
+ // Allow transient tire slip above the ideal bicycle-model curvature.
+ const gripAngle=Math.atan(steeringGrip*g*wheelbase/(groundSpeed*groundSpeed+14))*(hb?2.20:mix(1.48,2.05,clamp((groundSpeed-12)/35,0,1)));
  p.steerAngle=p.steering*Math.min(speedAngle,gripAngle);
  let hSum=0, offSum=0,frontLimit=0,rearLimit=0;
  for(let i=0;i<4;i++){
