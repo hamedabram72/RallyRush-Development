@@ -1,0 +1,6 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'com.rallyrush.game'
+ compileSdk 35
+ defaultConfig { applicationId 'com.rallyrush.game.test64'; minSdk 26; targetSdk 34; versionCode 64; versionName '6.4' }
+}

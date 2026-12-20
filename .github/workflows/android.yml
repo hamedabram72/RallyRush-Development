@@ -1,6 +1,9 @@
 name: RallyRush Android APK
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/**', 'build.gradle', 'settings.gradle', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
@@ -9,8 +12,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Check source
-        run: test -f app/build.gradle && test -f settings.gradle
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -20,10 +21,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          cache-disabled: true
+      - name: Reassemble large original textures
+        run: |
+          cd app/src/main/assets/resources
+          for base in rocky_trail_color.jpg forest_ground_04_color.jpg; do
+            cat "$base".part* > "$base"
+            rm "$base".part*
+          done
+          sha256sum -c ../../../../../texture-checksums.txt
       - run: gradle :app:assembleDebug --no-daemon
+      - name: Verify and name APK
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" RallyRush-6.4-Simorgh-Test.apk
+          sha256sum RallyRush-6.4-Simorgh-Test.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: RallyRush-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: RallyRush-6.4-Simorgh-Test
+          path: RallyRush-6.4-Simorgh-Test.apk
           if-no-files-found: error
           retention-days: 3
