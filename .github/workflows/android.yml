@@ -2,7 +2,7 @@ name: RallyRush Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, development-6.6]
     paths: ['app/**', 'build.gradle', 'settings.gradle', '.github/workflows/android.yml']
 permissions:
   contents: read
