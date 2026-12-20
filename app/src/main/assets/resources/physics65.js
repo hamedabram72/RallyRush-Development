@@ -1,4 +1,4 @@
-/* RallyRush 6.5: deterministic, allocation-free per-step four-contact arcade rally dynamics.
+/* RallyRush 6.6 (stage 3): deterministic, allocation-free per-step four-contact arcade rally dynamics.
  * SI units. Fixed static axle loads (no dynamic weight transfer). Tire forces are
  * a bounded quasi-static approximation, not a full deformable tire simulator.
  */
@@ -7,6 +7,8 @@
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+(b-a)*t;
 const exp=(dt,k)=>1-Math.exp(-dt*k);
 const mass=1260, g=9.81, radius=.37, wheelbase=2.6, inertia=1950, top=215/3.6;
+// Effective rotational inertia per wheel (kg m^2), adjustable for game balance.
+const wheelInertia=1.35, slipAtLimit=.10, slipFloor=2.2;
 const ratios=[3.35,2.19,1.57,1.19,.95,.78], finalDrive=4.25;
 const names=['wheel_FL','wheel_FR','wheel_RL','wheel_RR'];
 const offsets=[[-.92,1.30],[.92,1.30],[-.92,-1.30],[.92,-1.30]];
@@ -14,7 +16,7 @@ function create(x=0,z=0,heading=0,ground=0){
  return {x,z,heading,u:0,w:0,yaw:0,steering:0,steerAngle:0,gear:1,rpm:1050,shift:0,reverseHold:0,reverse:false,
   boostTime:0,boostUsed:false,boostLatch:false,boostActive:false,abs:true,absActive:false,surface:0,slip:0,brakeSlip:0,
   y:ground,yVel:0,pitch:0,roll:0,ax:0,ay:0,
-  wheels:offsets.map((p,i)=>({name:names[i],a:p[0],b:p[1],spin:0,steer:0,h:ground,h0:ground,contact:1,mu:1,off:0,limit:0,fx:0,fy:0,slip:0,lock:0,lateral:0,long:0,px:0,pz:0,cs:1,ss:0}))};
+  wheels:offsets.map((p,i)=>({name:names[i],a:p[0],b:p[1],spin:0,omega:0,omegaReady:false,longSlip:0,steer:0,h:ground,h0:ground,contact:1,mu:1,off:0,limit:0,fx:0,fy:0,slip:0,lock:0,lateral:0,long:0,px:0,pz:0,cs:1,ss:0}))};
 }
 function reset(p,x,z,heading,ground,keepBoost=false){
  const used=p.boostUsed,time=p.boostTime,abs=p.abs;
@@ -28,6 +30,43 @@ function torque(rpm){
  if(rpm<4800)return mix(475,470,(rpm-2500)/2300);
  if(rpm<6500)return mix(470,416,(rpm-4800)/1700);
  return mix(416,305,clamp((rpm-6500)/900,0,1));
+}
+// Implicit wheel/tire coupling: solve F = clamp(k*(r*omegaNext - v), -cap, cap)
+// together with I*(omegaNext-omegaOld)/dt = driveTorque - brakeTorque - r*F.
+// This keeps the stiff low-speed tire stable at 120 Hz without substeps or allocations.
+function wheelForce(free,v,k,cap,tireStep){
+ return clamp(k*(radius*free-v)/(1+k*radius*tireStep),-cap,cap);
+}
+function advanceWheel(w,driveForce,brakeForce,cap,omegaLimit,dt){
+ if(!w.omegaReady){w.omega=w.long/radius;w.omegaReady=true;}
+ const tireStep=radius*dt/wheelInertia;
+ const k=cap/(slipAtLimit*Math.max(slipFloor,Math.abs(w.long)));
+ // Limit drive torque at the geared engine redline. The wheels are not forcibly
+ // clamped: a freely rolling wheel may exceed that limit, and tire forces slow
+ // existing overspin naturally. This is not a new differential/gearbox model.
+ if(driveForce!==0){
+  const dir=Math.sign(driveForce);
+  const reaction=clamp(k*(radius*omegaLimit-dir*w.long),-cap,cap);
+  const maxDrive=Math.max(0,reaction+(omegaLimit-dir*w.omega)/tireStep);
+  driveForce=dir*Math.min(Math.abs(driveForce),maxDrive);
+ }
+ const free=w.omega+driveForce*tireStep;
+ // First solve without brakes to establish the rotation direction after tire reaction.
+ let force=wheelForce(free,w.long,k,cap,tireStep);
+ let next=free-force*tireStep;
+ if(brakeForce>0){
+  const sign=Math.sign(next);
+  const braked=free-sign*brakeForce*tireStep;
+  force=wheelForce(braked,w.long,k,cap,tireStep);
+  const candidate=braked-force*tireStep;
+  // Static brake reaction: hold zero angular velocity rather than overshoot/reverse.
+  if(sign*candidate<=0){next=0;force=clamp(-k*w.long,-cap,cap);}
+  else next=candidate;
+ }
+ w.omega=next;
+ const rim=radius*next;
+ w.longSlip=clamp((rim-w.long)/Math.max(slipFloor,Math.abs(rim),Math.abs(w.long)),-2,2);
+ return force;
 }
 function step(p,input,env,dt){
  const hb=!!input.handbrake,brake=!!input.brake,gas=!!input.gas;
@@ -102,6 +141,7 @@ function step(p,input,env,dt){
  if(reverse)drive=-mass*2.8*clamp((5.5-speed)/1.1,0,1);
  // Center differential 45:55, limited-slip bias toward the axle/wheel with grip.
  const frontShare=clamp(.45+.30*(frontLimit/Math.max(1,frontLimit+rearLimit)-.5),.32,.58);
+ const omegaLimit=reverse?6.2/radius:7400/(ratios[p.gear-1]*finalDrive*9.5493);
  let fx=0,fz=0,moment=0,slipSum=0,brakeSum=0;
  p.absActive=false;
  for(let i=0;i<4;i++){
@@ -111,37 +151,32 @@ function step(p,input,env,dt){
   const cap=w.limit*(locked?.78:1);
   const angle=Math.atan2(w.lateral,Math.abs(w.long)+2.2);
   // Combined friction circle: longitudinal and lateral forces cannot each consume all grip.
-  const latCap=cap*(locked?.32:1);
+  const slide=service&&!p.abs&&!locked?w.lock:0;
+  const latCap=cap*(locked?.32:1)*(1-.38*slide);
   // Stage 2: lightweight Pacejka-inspired lateral curve, with progressive post-peak slip.
-  // Keep the existing longitudinal friction budget and wheel dynamics for stage 3.
+  // Stage 3 couples the remaining longitudinal budget to independent wheel inertia.
   const B=env.rough?4.8:6.4, C=1.45, E=.15;
   const ba=B*angle;
   const peak=Math.sin(C*Math.atan(ba-E*(ba-Math.atan(ba))));
   let lateral=-latCap*peak;
   // A locked rear axle has only sliding grip, enabling controlled rotation.
-  const available=Math.sqrt(Math.max(0,cap*cap-lateral*lateral));
-  const dir=Math.sign(Math.abs(w.long)>.06?w.long:p.u);
+  const available=Math.sqrt(Math.max(0,cap*cap-lateral*lateral))*(1-.24*slide);
   let brakeDemand=service?mass*g*(front?.31:.21):0;
   if(hb)brakeDemand+=front?0:mass*g*.26;
   if(!throttle&&!reverse&&!service&&!hb)brakeDemand+=Math.abs(p.u)>.12?mass*.095:0;
-  let driveDemand=drive*share;
-  // Limit braking to the velocity needed to stop this wheel over a step.
-  const stopDemand=Math.abs(w.long)*mass*.25/dt;
-  let appliedBrake=Math.min(brakeDemand,stopDemand);
+  let appliedBrake=brakeDemand;
+  // Retain the previous ABS force cap; closed-loop ABS is a later stage.
   if(service&&p.abs&&!locked&&appliedBrake>available*.96){appliedBrake=available*.96;p.absActive=true;}
-  let longitudinal=clamp(driveDemand-dir*appliedBrake,-available,available);
-  // If ABS disabled or handbrake locked, retain sliding rather than peak traction.
-  const lock=locked?1:(!p.abs&&service&&brakeDemand>available&&speed>2?clamp((brakeDemand-available)/Math.max(1,cap),0,1):0);
-  if(lock>0&&!locked){longitudinal*=1-.24*lock;lateral*=1-.38*lock;}
+  const longitudinal=advanceWheel(w,drive*share,appliedBrake,available,omegaLimit,dt);
+  const roadSpeed=Math.abs(w.long),rimSpeed=Math.sign(w.long)*radius*w.omega;
+  const brakingSlip=roadSpeed>1.4?clamp((1-rimSpeed/roadSpeed-.18)/.82,0,1):0;
+  const lock=appliedBrake>0?brakingSlip:0;
   w.fx=longitudinal;w.fy=lateral;w.lock=lock;
   const forceX=lateral*w.cs+longitudinal*w.ss,forceZ=longitudinal*w.cs-lateral*w.ss;
   fx+=forceX;fz+=forceZ;moment+=w.b*forceX-w.a*forceZ;
-  const torqueSlip=clamp((Math.abs(driveDemand)-available)/Math.max(1,cap),0,.45);
-  w.slip=clamp(Math.abs(angle)*1.35+torqueSlip+lock*.72+(service&&p.absActive?.08:0),0,1.5);
+  w.slip=clamp(Math.abs(angle)*1.35+Math.abs(w.longSlip)+lock*.72,0,1.5);
   slipSum+=w.slip;brakeSum+=lock;
-  let omega=w.long/radius*(1-lock);
-  if(torqueSlip>0)omega+=Math.sign(driveDemand)*Math.max(2,Math.abs(omega))*torqueSlip;
-  w.spin=(w.spin+omega*dt)%(2*Math.PI);
+  w.spin=(w.spin+w.omega*dt)%(2*Math.PI);
  }
  p.slip=slipSum*.25;p.brakeSlip=brakeSum*.25;
  // Ground slope, aerodynamic/rolling resistance. No abrupt off-track speed cap.
@@ -182,6 +217,6 @@ function contact(p,ox,oz,r){
  }
  return true;
 }
-const api={create,reset,step,contact,torque,constants:{mass,radius,top,wheelbase,ratios,finalDrive}};
+const api={create,reset,step,contact,torque,constants:{mass,radius,top,wheelbase,ratios,finalDrive,wheelInertia,slipAtLimit,slipFloor}};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.RRPhysics65=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
