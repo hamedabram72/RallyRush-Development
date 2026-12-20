@@ -112,7 +112,12 @@ function step(p,input,env,dt){
   const angle=Math.atan2(w.lateral,Math.abs(w.long)+2.2);
   // Combined friction circle: longitudinal and lateral forces cannot each consume all grip.
   const latCap=cap*(locked?.32:1);
-  let lateral=-latCap*Math.tanh(angle*(env.rough?5.4:7.2));
+  // Stage 2: lightweight Pacejka-inspired lateral curve, with progressive post-peak slip.
+  // Keep the existing longitudinal friction budget and wheel dynamics for stage 3.
+  const B=env.rough?4.8:6.4, C=1.45, E=.15;
+  const ba=B*angle;
+  const peak=Math.sin(C*Math.atan(ba-E*(ba-Math.atan(ba))));
+  let lateral=-latCap*peak;
   // A locked rear axle has only sliding grip, enabling controlled rotation.
   const available=Math.sqrt(Math.max(0,cap*cap-lateral*lateral));
   const dir=Math.sign(Math.abs(w.long)>.06?w.long:p.u);
