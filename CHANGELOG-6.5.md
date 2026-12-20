@@ -1,0 +1,11 @@
+# RallyRush 6.5 Simorgh Test
+- Four-contact bounded tire-force model, fixed static axle loads; lateral/longitudinal grip sharing, per-wheel slip and steering.
+- 380 hp target torque curve, 6 forward ratios, AWD 45:55 limited-slip approximation; actual calibrated top speed is lower than nominal 215 km/h.
+- Speed-sensitive steering, rear-only handbrake lock, configurable approximate ABS, automatically reverse by holding brake at rest (no separate button).
+- Per-wheel terrain contact, suspension heave/pitch/roll and capped wheel travel; no dynamic weight transfer by request.
+- Independent surfaces for road, dirt shoulder and grass; collision impulses for front/rear/side; additional scenery collision.
+- Tire telemetry drives skids/dust/audio; separate wheel spin; boost pauses during braking.
+- Fixed 120 Hz simulation with bounded catch-up; race time follows simulated time instead of wall-clock during stalls. Cached shader link checks, preallocated particle vertex buffer and in-place sorting.
+- Existing original graphics and routes retained; no new vehicle models or textures.
+- New test application ID allows side-by-side installation with 6.4. Personal best reset because physics changed.
+- JS engine is an arcade rally approximation, not a full wheel rotational dynamics or deformable tire simulation. Device performance and handling require playtesting.

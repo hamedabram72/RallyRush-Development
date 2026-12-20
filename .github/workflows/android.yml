@@ -40,17 +40,22 @@ jobs:
             rm "$base".part*
           done
           sha256sum -c ../../../../../texture-checksums.txt
+      - name: Run four-wheel physics regression
+        run: node tests/physics65.test.js
+      - name: Verify actual browser integration
+        run: |
+          python -m pip install --quiet playwright
+          python tests/browser65.py
       - run: gradle :app:assembleDebug --no-daemon
       - name: Verify and name APK
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
-          cp "$APK" RallyRush-6.4-Simorgh-Test.apk
-          sha256sum RallyRush-6.4-Simorgh-Test.apk
+          cp "$APK" RallyRush-6.5-Simorgh-Test.apk
+          sha256sum RallyRush-6.5-Simorgh-Test.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: RallyRush-6.4-Simorgh-Test
-          path: RallyRush-6.4-Simorgh-Test.apk
+          name: RallyRush-6.5-Simorgh-Test
+          path: RallyRush-6.5-Simorgh-Test.apk
           if-no-files-found: error
           retention-days: 3
-
