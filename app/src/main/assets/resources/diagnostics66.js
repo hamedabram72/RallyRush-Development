@@ -30,6 +30,12 @@ function mount(){
  function button(label,fn,parent=panel){const b=document.createElement("button");b.type="button";b.textContent=label;b.style.cssText="margin:4px;padding:8px;font-size:14px";b.addEventListener("click",fn);parent.append(b);return b}
  function refresh(){status.textContent="Samples: "+Math.min(count,limit)+" | Events: "+Math.min(eventCount,eventsLimit)}
  button("Save issue marker",()=>{event("manual",note.value||"Issue observed");note.value="";refresh()});
+ const saveInfo=document.createElement("p");saveInfo.style.cssText="overflow-wrap:anywhere;font-size:12px";panel.append(saveInfo);
+ function folderInfo(){const f=window.RRNativeReports?.folder();saveInfo.textContent=f?"Selected folder: "+decodeURIComponent(f.split("/tree/").pop()):"No report folder selected";}
+ window.RRDiagnostics.saveStatus=message=>{saveInfo.textContent=String(message)};
+ button("Choose report folder",()=>{if(window.RRNativeReports)window.RRNativeReports.chooseFolder();else saveInfo.textContent="Folder selection requires Android app"});
+ button("Save JSON report",()=>{if(window.RRNativeReports){if(!window.RRNativeReports.folder()){saveInfo.textContent="Choose a report folder first";return}saveInfo.textContent="Saving…";window.RRNativeReports.save(report())}else saveInfo.textContent="Export requires Android app"});
+ folderInfo();
  button("Close",()=>{panel.hidden=true;toggle.focus()});
  const toggle=button("DIAG",()=>{if(panel.hidden){event("manual","Diagnostics opened");window.pauseRally?.();refresh();panel.hidden=false;note.focus()}else panel.hidden=true},document.body);
  toggle.style.cssText="position:fixed;z-index:10000;top:65px;right:15px;padding:7px;font-size:12px";
