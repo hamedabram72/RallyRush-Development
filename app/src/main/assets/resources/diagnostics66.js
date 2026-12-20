@@ -19,4 +19,22 @@ window.addEventListener("error",e=>event("error",[e.message,e.filename,e.lineno,
 window.addEventListener("unhandledrejection",e=>event("promise",e.reason?.stack||e.reason));
 document.addEventListener("webglcontextlost",()=>event("webgl","context lost"),true);
 window.RRDiagnostics={frame,event,report};
+function mount(){
+ const panel=document.createElement("section");
+ panel.hidden=true;
+ panel.style.cssText="position:fixed;z-index:10001;top:50%;left:50%;transform:translate(-50%,-50%);width:min(360px,85vw);max-height:85vh;overflow:auto;background:#14221d;color:white;border:1px solid #ffffff66;border-radius:14px;padding:16px;box-sizing:border-box;touch-action:pan-y";
+ panel.setAttribute("aria-label","Diagnostics");
+ const title=document.createElement("h2");title.textContent="Diagnostics";panel.append(title);
+ const status=document.createElement("p");panel.append(status);
+ const note=document.createElement("textarea");note.placeholder="Describe the issue (optional)";note.maxLength=500;note.style.cssText="width:100%;box-sizing:border-box;touch-action:auto";panel.append(note);
+ function button(label,fn,parent=panel){const b=document.createElement("button");b.type="button";b.textContent=label;b.style.cssText="margin:4px;padding:8px;font-size:14px";b.addEventListener("click",fn);parent.append(b);return b}
+ function refresh(){status.textContent="Samples: "+Math.min(count,limit)+" | Events: "+Math.min(eventCount,eventsLimit)}
+ button("Save issue marker",()=>{event("manual",note.value||"Issue observed");note.value="";refresh()});
+ button("Close",()=>{panel.hidden=true;toggle.focus()});
+ const toggle=button("DIAG",()=>{if(panel.hidden){event("manual","Diagnostics opened");window.pauseRally?.();refresh();panel.hidden=false;note.focus()}else panel.hidden=true},document.body);
+ toggle.style.cssText="position:fixed;z-index:10000;top:65px;right:15px;padding:7px;font-size:12px";
+ document.body.append(panel);
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",mount,{once:true});else mount();
+
 })();
